@@ -75,14 +75,15 @@ async function mockGuideAnswer(prompt: string) {
   return { title: "Mock review guide", overview, groups };
 }
 
-/** A stand-in answer to a question about selected lines. */
+/** A stand-in answer to a question about selected lines or a passage. */
 async function mockQuestionAnswer(prompt: string) {
   await new Promise((r) => setTimeout(r, 1500));
   const question = /# Question\n\n([\s\S]*?)\n\n# How to answer/.exec(prompt)?.[1] ?? "";
   const lines = /# The selected lines[\s\S]*?```diff\n([\s\S]*?)\n```/.exec(prompt)?.[1].split("\n").length ?? 0;
+  const about = prompt.includes("# The selected passage") ? "the selected passage" : `${lines} selected ${lines === 1 ? "line" : "lines"}`;
   return {
     answer:
-      `A mock answer about ${lines} selected ${lines === 1 ? "line" : "lines"}, made in the browser without an agent.\n\n` +
+      `A mock answer about ${about}, made in the browser without an agent.\n\n` +
       `You asked: *${question}*\n\n- A point with \`inline code\`\n- Another with **bold** text`,
   };
 }

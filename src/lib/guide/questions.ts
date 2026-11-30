@@ -1,6 +1,7 @@
-// Questions about lines of a guide's diff: the reader selects lines in a
-// step, asks the agent about them, and can follow up. Each question is a
-// one-off run of the agent, so the prompt carries the conversation so far.
+// Questions about a step of a guide: the reader selects lines of its diff or
+// a passage of its explanation, asks the agent about them, and can follow up.
+// Each question is a one-off run of the agent, so the prompt carries the
+// conversation so far.
 
 import type { DiffLine, FileDiff } from "../types";
 import type { Guide, GuideGroup } from "./guide";
@@ -12,15 +13,31 @@ export interface Exchange {
   answer: string | null;
 }
 
-/** Questions about one selection of lines. */
+/** What a thread asks about. */
+export type Subject =
+  | {
+      kind: "lines";
+      /** The step's part of the file: only the step's hunks. */
+      file: FileDiff;
+      lines: DiffLine[];
+    }
+  | {
+      kind: "text";
+      /** The selected passage of the step's explanation, as shown. */
+      text: string;
+      /** Where it starts in the explanation's text, not counting whitespace: tells it apart from the same words elsewhere. */
+      at: number;
+      /** The step's changes (its part of each file), for the agent. */
+      files: FileDiff[];
+    };
+
+/** Questions about one selection. */
 export interface Thread {
   id: string;
   /** The guide (by createdAt) and step (by group id) it was asked in. */
   guide: number;
   groupId: string;
-  /** The step's part of the file: only the step's hunks. */
-  file: FileDiff;
-  lines: DiffLine[];
+  about: Subject;
   /** Empty while the first question is being written. */
   exchanges: Exchange[];
   /** When the agent started on the last question; null when it is not working. */
@@ -71,6 +88,28 @@ function renderHunks(file: FileDiff): string {
     .join("\n");
 }
 
+/** A step's changes in the prompt stop after about this many lines; the agent can read the rest. */
+const MAX_STEP_LINES = 1500;
+
+function renderStep(files: FileDiff[]): string {
+  const parts: string[] = [];
+  let budget = MAX_STEP_LINES;
+  for (const [i, f] of files.entries()) {
+    if (budget <= 0) {
+      parts.push(`Not shown, to keep this short: ${files.slice(i).map((f) => `\`${f.path}\``).join(", ")}.`);
+      break;
+    }
+    if (f.hunks.length === 0) {
+      parts.push(`\`${f.path}\`: ${f.status}, with no changed lines to show.`);
+      continue;
+    }
+    const diff = renderHunks(f);
+    budget -= diff.split("\n").length;
+    parts.push(`\`${f.path}\`:\n\n\`\`\`diff\n${diff}\n\`\`\``);
+  }
+  return parts.join("\n\n");
+}
+
 export const ANSWER_SCHEMA = {
   type: "object",
   additionalProperties: false,
@@ -81,9 +120,7 @@ export const ANSWER_SCHEMA = {
 /** The prompt for the thread's last question. */
 export function questionPrompt(guide: Guide, group: GuideGroup, thread: Thread): string {
   const step = guide.groups.indexOf(group) + 1;
-  const path = thread.file.path;
-  const width = String(Math.max(...thread.lines.map(lineNo))).length;
-  const selected = thread.lines.map((l) => `${String(lineNo(l)).padStart(width)} ${SIGN[l.type]}${l.text}`).join("\n");
+  const about = thread.about;
   const earlier = thread.exchanges.slice(0, -1);
   const question = thread.exchanges.at(-1)!.question;
   const conversation = earlier.length
@@ -94,7 +131,45 @@ ${earlier.map((e) => `Question: ${e.question}\n\nAnswer: ${e.answer ?? "(none)"}
 `
     : "";
 
-  return `You are helping a developer review a code change. They are reading a review guide for the diff, which groups its changes into steps, and have a question about some lines of it.
+  let subject: string;
+  let changes: string;
+  let selection: string;
+  let task: string;
+  if (about.kind === "lines") {
+    const path = about.file.path;
+    const width = String(Math.max(...about.lines.map(lineNo))).length;
+    const selected = about.lines.map((l) => `${String(lineNo(l)).padStart(width)} ${SIGN[l.type]}${l.text}`).join("\n");
+    subject = "some lines of it";
+    changes = `# This step's changes to \`${path}\`
+
+\`\`\`diff
+${renderHunks(about.file)}
+\`\`\``;
+    selection = `# The selected lines
+
+From \`${path}\`, numbered as in the new file (removed lines as in the old file), with the diff's +/- signs:
+
+\`\`\`diff
+${selected}
+\`\`\``;
+    task = "Answer the question about the selected lines.";
+  } else {
+    subject = "a passage of a step's explanation, which an AI agent wrote";
+    changes = `# This step's changes
+
+${renderStep(about.files)}`;
+    selection = `# The selected passage
+
+From the step's explanation above:
+
+${about.text
+  .split("\n")
+  .map((l) => (l.trim() ? `> ${l}` : ">"))
+  .join("\n")}`;
+    task = "Answer the question about the selected passage. If the passage is wrong or misleading about the code, say so.";
+  }
+
+  return `You are helping a developer review a code change. They are reading a review guide for the diff, which groups its changes into steps, and have a question about ${subject}.
 
 # The guide
 
@@ -105,19 +180,9 @@ Overview: ${guide.overview}
 
 ${group.explanation}
 
-# This step's changes to \`${path}\`
+${changes}
 
-\`\`\`diff
-${renderHunks(thread.file)}
-\`\`\`
-
-# The selected lines
-
-From \`${path}\`, numbered as in the new file (removed lines as in the old file), with the diff's +/- signs:
-
-\`\`\`diff
-${selected}
-\`\`\`
+${selection}
 
 ${conversation}# Question
 
@@ -125,7 +190,7 @@ ${question}
 
 # How to answer
 
-Answer the question about the selected lines. The repository is in the current directory: read files when the diff alone does not answer the question, but keep it brief and do not modify anything. Write the answer in Markdown: be direct and concise, refer to identifiers and files in \`backticks\`, and add a Mermaid diagram (a fenced code block with the language \`mermaid\`) only when it shows something prose cannot. Answer only with JSON matching the schema.`;
+${task} The repository is in the current directory: read files when the diff alone does not answer the question, but keep it brief and do not modify anything. Write the answer in Markdown: be direct and concise, refer to identifiers and files in \`backticks\`, and add a Mermaid diagram (a fenced code block with the language \`mermaid\`) only when it shows something prose cannot. Answer only with JSON matching the schema.`;
 }
 
 /** The answer's text, from the agent's JSON. */

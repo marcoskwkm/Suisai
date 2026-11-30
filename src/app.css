@@ -157,6 +157,12 @@ kbd {
   display: block;
 }
 
+/* The passage of a step's explanation that the question in focus is about
+   (see GuideView.svelte), tinted like the lines a question is about. */
+::highlight(question-passage) {
+  background-color: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
 /* Markdown from the agent (see src/lib/guide/markdown.ts); the panels set
    its text size and the spacing of paragraphs and lists. */
 .md-table {

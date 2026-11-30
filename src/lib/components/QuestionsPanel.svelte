@@ -12,7 +12,7 @@
     threads: Thread[];
     step: number;
     agentName: string | null;
-    /** Scrolls the diff to a thread's lines. */
+    /** Scrolls the step to a thread's lines or passage. */
     onreveal: (thread: Thread) => void;
     onclose: () => void;
   }
@@ -116,16 +116,22 @@
 
   <div class="list" bind:this={list}>
     {#each threads as t (t.id)}
-      {@const shown = t.lines.slice(0, QUOTE_LINES)}
+      {@const about = t.about}
       {@const last = t.exchanges.at(-1)}
       <!-- Focusing a thread highlights its lines; its buttons and text box are reachable by keyboard. -->
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
       <article class="thread" class:active={qs.active === t.id} data-thread={t.id} onclick={() => (qs.active = t.id)} onfocusin={() => (qs.active = t.id)}>
         <div class="thread-head">
-          <button class="ref" title="Show these lines in the diff" onclick={() => onreveal(t)}>
-            <span class="file">{fileName(t.file.path)}</span>
-            <span class="lines">{linesLabel(t.lines)}</span>
-          </button>
+          {#if about.kind === "lines"}
+            <button class="ref" title="Show these lines in the diff" onclick={() => onreveal(t)}>
+              <span class="file">{fileName(about.file.path)}</span>
+              <span class="lines">{linesLabel(about.lines)}</span>
+            </button>
+          {:else}
+            <button class="ref" title="Show this passage in the explanation" onclick={() => onreveal(t)}>
+              <span class="lines">Step explanation</span>
+            </button>
+          {/if}
           <span class="spacer"></span>
           <button class="icon" title="Delete this question" aria-label="Delete this question" onclick={(e) => (e.stopPropagation(), qs.remove(t.id))}>
             <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
@@ -133,7 +139,13 @@
             </svg>
           </button>
         </div>
-        <pre class="quote">{#each shown as l}<span class="ql {l.type}"><span class="sign">{SIGN[l.type]}</span>{l.text}</span>{/each}{#if t.lines.length > shown.length}<span class="ql more">… {t.lines.length - shown.length} more {t.lines.length - shown.length === 1 ? "line" : "lines"}</span>{/if}</pre>
+        {#if about.kind === "lines"}
+          {@const shown = about.lines.slice(0, QUOTE_LINES)}
+          {@const more = about.lines.length - shown.length}
+          <pre class="quote">{#each shown as l}<span class="ql {l.type}"><span class="sign">{SIGN[l.type]}</span>{l.text}</span>{/each}{#if more}<span class="ql more">… {more} more {more === 1 ? "line" : "lines"}</span>{/if}</pre>
+        {:else}
+          <blockquote class="passage">{about.text}</blockquote>
+        {/if}
 
         {#each t.exchanges as x, i (i)}
           <div class="msg you">
@@ -166,7 +178,7 @@
           <div class="composer">
             <textarea
               rows="2"
-              placeholder={t.exchanges.length ? "Ask a follow-up…" : "Ask about these lines…"}
+              placeholder={t.exchanges.length ? "Ask a follow-up…" : about.kind === "lines" ? "Ask about these lines…" : "Ask about this passage…"}
               value={qs.drafts.get(t.id) ?? ""}
               oninput={(e) => qs.drafts.set(t.id, e.currentTarget.value)}
               onkeydown={(e) => onkeydown(e, t)}
@@ -183,7 +195,7 @@
       </article>
     {:else}
       <div class="empty">
-        Select lines in the diff, then click <strong>Ask</strong> to ask {agentName ?? "the agent"} about them.
+        Select lines in the diff or text in the explanation, then click <strong>Ask</strong> to ask {agentName ?? "the agent"} about them.
       </div>
     {/each}
   </div>
@@ -324,6 +336,20 @@
     line-height: 18px;
     color: var(--code-fg);
     border-bottom: 1px solid var(--border-muted);
+  }
+  /* Shown whole: long passages scroll, like the quoted lines. */
+  .passage {
+    margin: 0;
+    padding: 6px 10px 6px 8px;
+    max-height: 140px;
+    overflow: auto;
+    border-left: 3px solid var(--accent);
+    border-bottom: 1px solid var(--border-muted);
+    color: var(--fg-muted);
+    font-size: 12px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-break: break-word;
   }
   .ql {
     display: block;

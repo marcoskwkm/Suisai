@@ -32,7 +32,7 @@ const guide: Guide = {
 };
 
 function thread(exchanges: Thread["exchanges"]): Thread {
-  return { id: "t", guide: 1, groupId: "g-b", file, lines, exchanges, startedAt: null, error: null };
+  return { id: "t", guide: 1, groupId: "g-b", about: { kind: "lines", file, lines }, exchanges, startedAt: null, error: null };
 }
 
 describe("selected lines", () => {
@@ -70,6 +70,32 @@ describe("question prompts", () => {
     );
     expect(p).toContain("# Conversation so far\n\nQuestion: Why 3?\n\nAnswer: Because of `c`.");
     expect(p).toContain("# Question\n\nWhat is c?");
+  });
+});
+
+describe("questions about a passage of the explanation", () => {
+  const binary = { ...file, id: "img", path: "logo.png", status: "added" as const, hunks: [] };
+  const passage = (exchanges: Thread["exchanges"]): Thread => ({
+    ...thread(exchanges),
+    about: { kind: "text", text: "Bumps b.\n\nSee c.", at: 0, files: [file, binary] },
+  });
+
+  it("show the step's changes to every file and quote the passage", () => {
+    const p = questionPrompt(guide, guide.groups[1], passage([{ question: "Is this right?", answer: null }]));
+    expect(p).toContain("a question about a passage of a step's explanation");
+    expect(p).toContain("# This step's changes\n\n`src/a.ts`:\n\n```diff\n@@ -10,3 +10,3 @@");
+    expect(p).toContain("`logo.png`: added, with no changed lines to show.");
+    expect(p).toContain("# The selected passage\n\nFrom the step's explanation above:\n\n> Bumps b.\n>\n> See c.");
+    expect(p).toContain("Answer the question about the selected passage.");
+    expect(p).not.toContain("# The selected lines");
+  });
+
+  it("leave out files past the budget", () => {
+    const big = { ...file, hunks: [{ ...file.hunks[0], lines: Array(300).fill(file.hunks[0].lines[0]) }] };
+    const files = Array.from({ length: 7 }, (_, i) => ({ ...big, id: `f${i}`, path: `f${i}.ts` }));
+    const p = questionPrompt(guide, guide.groups[1], { ...passage([{ question: "?", answer: null }]), about: { kind: "text", text: "x", at: 0, files } });
+    expect(p).toContain("`f4.ts`:\n\n```diff");
+    expect(p).toContain("Not shown, to keep this short: `f5.ts`, `f6.ts`.");
   });
 });
 

@@ -1,10 +1,9 @@
-// Questions asked about lines of the guide, for this session only. Each
-// thread runs as its own agent job, so questions do not stop each other or
-// the guide's updates.
+// Questions asked about the guide's lines and explanations, for this session
+// only. Each thread runs as its own agent job, so questions do not stop each
+// other or the guide's updates.
 
 import { aiCancel, aiRun } from "../git/api";
-import type { DiffLine, FileDiff } from "../types";
-import { ANSWER_SCHEMA, parseAnswer, questionPrompt, type Thread } from "./questions";
+import { ANSWER_SCHEMA, parseAnswer, questionPrompt, type Subject, type Thread } from "./questions";
 import { guideStore as gs } from "./store.svelte";
 
 const newId = () => Math.random().toString(36).slice(2, 10);
@@ -14,7 +13,7 @@ class QuestionStore {
   threads = $state.raw<Thread[]>([]);
   /** The questions panel is shown. */
   open = $state(false);
-  /** The thread whose lines are highlighted in the diff. */
+  /** The thread whose lines (or passage) are highlighted in the step. */
   active = $state<string | null>(null);
   /** Text typed but not sent yet, by thread id (kept when the step changes). */
   drafts = new Map<string, string>();
@@ -25,12 +24,12 @@ class QuestionStore {
     return this.threads.filter((t) => t.guide === created && t.groupId === groupId);
   }
 
-  /** Starts a thread about lines of a step's file and opens the panel on it. */
-  start(groupId: string, file: FileDiff, lines: DiffLine[]): string | null {
+  /** Starts a thread about lines or a passage of a step and opens the panel on it. */
+  start(groupId: string, about: Subject): string | null {
     const guide = gs.guide;
-    if (!guide || lines.length === 0) return null;
+    if (!guide || (about.kind === "lines" ? about.lines.length === 0 : !about.text.trim())) return null;
     const id = newId();
-    const thread: Thread = { id, guide: guide.createdAt, groupId, file, lines, exchanges: [], startedAt: null, error: null };
+    const thread: Thread = { id, guide: guide.createdAt, groupId, about, exchanges: [], startedAt: null, error: null };
     // Threads never asked are dropped, unless something was typed in them.
     this.threads = [...this.threads.filter((t) => t.exchanges.length || this.drafts.get(t.id)?.trim()), thread];
     this.open = true;

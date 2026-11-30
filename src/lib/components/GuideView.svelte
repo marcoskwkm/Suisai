@@ -35,6 +35,7 @@
 
   let outer: HTMLDivElement | undefined = $state();
   let inner: HTMLDivElement | undefined = $state();
+  let prose: HTMLDivElement | undefined = $state();
   let fileViews: (FileView | undefined)[] = $state([]);
 
   const group = $derived(guide.groups[index]);
@@ -51,27 +52,126 @@
     pending = null;
   });
 
-  // ---- questions about lines ----
+  // ---- questions about lines and the explanation ----
 
   const agentName = $derived(gs.connected ? AGENT_NAMES[gs.connected] : null);
   const threads = $derived(group ? qs.forStep(group.id) : []);
-  /** The lines of the thread in focus are highlighted while the panel is open. */
+  /** The lines or passage of the thread in focus are highlighted while the panel is open. */
   const activeThread = $derived(qs.open ? (threads.find((t) => t.id === qs.active) ?? null) : null);
-  const activeKeys = $derived(activeThread ? lineKeys(activeThread.lines) : undefined);
+  const activeLines = $derived(activeThread?.about.kind === "lines" ? activeThread.about : null);
+  const activeKeys = $derived(activeLines ? lineKeys(activeLines.lines) : undefined);
+  const activePassage = $derived(activeThread?.about.kind === "text" ? activeThread.about : null);
 
-  /** Lines just selected in a section, and where to show the Ask button (in `inner`'s coordinates). */
-  let pending = $state<{ section: number; lines: DiffLine[]; x: number; y: number } | null>(null);
+  /** What was just selected, and where to show the Ask button (in `inner`'s coordinates). */
+  let pending = $state<
+    | { kind: "lines"; section: number; lines: DiffLine[]; x: number; y: number }
+    | { kind: "text"; text: string; at: number; x: number; y: number }
+    | null
+  >(null);
   /** About the Ask button's width, to keep it inside the view. */
-  const ASK_W = 140;
+  const ASK_W = 150;
+
+  /** Where the Ask button goes for a selection that ended at the pointer. */
+  function askAt(at: { x: number; y: number }): { x: number; y: number } {
+    const r = inner!.getBoundingClientRect();
+    return { x: Math.max(0, Math.min(at.x - r.left, r.width - ASK_W)), y: at.y - r.top };
+  }
 
   function onselectlines(section: number, lines: DiffLine[] | null, at: { x: number; y: number }) {
-    if (!lines || !inner) {
-      pending = null;
-      return;
-    }
-    const r = inner.getBoundingClientRect();
-    pending = { section, lines, x: Math.max(0, Math.min(at.x - r.left, r.width - ASK_W)), y: at.y - r.top };
+    pending = lines && inner ? { kind: "lines", section, lines, ...askAt(at) } : null;
   }
+
+  // Text selected in the explanation. A selection that runs past it is cut
+  // back to it, so the reader sees what will be asked about.
+  function onprosepointerdown(e: PointerEvent) {
+    if (e.button !== 0) return;
+    window.addEventListener(
+      "pointerup",
+      (up) => {
+        const at = { x: up.clientX, y: up.clientY };
+        // After the browser has updated the selection (e.g. a click clears it).
+        requestAnimationFrame(() => {
+          const sel = window.getSelection();
+          if (!prose || !inner || !sel || sel.isCollapsed || sel.rangeCount === 0) return;
+          const range = sel.getRangeAt(0).cloneRange();
+          const all = document.createRange();
+          all.selectNodeContents(prose);
+          let cut = false;
+          if (range.compareBoundaryPoints(Range.START_TO_START, all) < 0) {
+            range.setStart(all.startContainer, all.startOffset);
+            cut = true;
+          }
+          if (range.compareBoundaryPoints(Range.END_TO_END, all) > 0) {
+            range.setEnd(all.endContainer, all.endOffset);
+            cut = true;
+          }
+          if (range.collapsed) return;
+          if (cut) {
+            sel.removeAllRanges();
+            sel.addRange(range);
+          }
+          // As shown, with line breaks between paragraphs.
+          const text = sel.toString().trim();
+          if (!text) return;
+          // Where the passage starts, to tell it apart from the same words elsewhere.
+          const before = document.createRange();
+          before.setStart(all.startContainer, all.startOffset);
+          before.setEnd(range.startContainer, range.startOffset);
+          pending = { kind: "text", text, at: before.toString().replace(/\s+/g, "").length, ...askAt(at) };
+        });
+      },
+      { once: true },
+    );
+  }
+
+  /** The passage in the explanation, found by its text (whitespace aside) nearest to where it was. */
+  function findPassage(root: Element, text: string, at: number): Range | null {
+    const needle = text.replace(/\s+/g, "");
+    if (!needle) return null;
+    let flat = "";
+    const chars: [Text, number][] = [];
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode() as Text | null; n; n = walker.nextNode() as Text | null) {
+      for (let i = 0; i < n.data.length; i++) {
+        if (/\s/.test(n.data[i])) continue;
+        flat += n.data[i];
+        chars.push([n, i]);
+      }
+    }
+    let best = -1;
+    for (let i = flat.indexOf(needle); i >= 0; i = flat.indexOf(needle, i + 1)) {
+      if (best < 0 || Math.abs(i - at) < Math.abs(best - at)) best = i;
+    }
+    if (best < 0) return null;
+    const range = document.createRange();
+    const [startNode, startOffset] = chars[best];
+    const [endNode, endOffset] = chars[best + needle.length - 1];
+    range.setStart(startNode, startOffset);
+    range.setEnd(endNode, endOffset + 1);
+    return range;
+  }
+
+  // Highlights the active thread's passage, again whenever the explanation
+  // is redrawn (e.g. once its diagrams are drawn).
+  const HIGHLIGHT = "question-passage";
+  $effect(() => {
+    const el = prose;
+    const passage = activePassage;
+    void html;
+    if (!el || !passage || typeof Highlight === "undefined") return;
+    const draw = () => {
+      const range = findPassage(el, passage.text, passage.at);
+      if (range) CSS.highlights.set(HIGHLIGHT, new Highlight(range));
+      else CSS.highlights.delete(HIGHLIGHT);
+    };
+    draw();
+    const mo = new MutationObserver(draw);
+    mo.observe(el, { childList: true, subtree: true, characterData: true });
+    return () => {
+      mo.disconnect();
+      CSS.highlights.delete(HIGHLIGHT);
+    };
+  });
 
   // The button goes away with the selection.
   $effect(() => {
@@ -84,25 +184,40 @@
 
   function ask() {
     const p = pending;
-    const s = p && sections[p.section];
-    if (!p || !s || !group) return;
-    qs.start(group.id, s.file, p.lines);
+    if (!p || !group) return;
+    if (p.kind === "lines") {
+      const s = sections[p.section];
+      if (!s) return;
+      qs.start(group.id, { kind: "lines", file: s.file, lines: p.lines });
+    } else {
+      qs.start(group.id, { kind: "text", text: p.text, at: p.at, files: sections.map((s) => s.file) });
+    }
     window.getSelection()?.removeAllRanges();
     pending = null;
   }
 
-  /** Scrolls to a thread's lines (or its file, when they are not shown), expanding the file if it was collapsed. */
+  /**
+   * Scrolls to a thread's passage, or its lines (or its file, when they are
+   * not shown), expanding the file if it was collapsed.
+   */
   async function reveal(t: Thread) {
     qs.active = t.id;
-    const i = sections.findIndex((s) => s.file.id === t.file.id);
-    if (i < 0 || !outer) return;
+    const about = t.about;
+    if (!outer) return;
+    const base = outer.getBoundingClientRect().top - outer.scrollTop;
+    if (about.kind === "text") {
+      const range = prose && findPassage(prose, about.text, about.at);
+      outer.scrollTop = range ? Math.max(0, range.getBoundingClientRect().top - base - 3 * LINE_H) : 0;
+      return;
+    }
+    const i = sections.findIndex((s) => s.file.id === about.file.id);
+    if (i < 0) return;
     if (viewed.has(sections[i].key)) {
       onviewed(sections[i].key, false);
       await tick();
     }
-    const base = outer.getBoundingClientRect().top - outer.scrollTop;
     const el = fileViews[i]?.element();
-    const offset = fileViews[i]?.lineOffset(t.lines[0]) ?? null;
+    const offset = fileViews[i]?.lineOffset(about.lines[0]) ?? null;
     const card = outer.querySelector(`[data-section="${i}"]`);
     if (el && offset !== null) outer.scrollTop = Math.max(0, el.getBoundingClientRect().top - base + offset - 3 * LINE_H);
     else if (card) outer.scrollTop = Math.max(0, card.getBoundingClientRect().top - base - 16);
@@ -179,7 +294,7 @@
             <button
               class="questions-toggle"
               class:on={qs.open}
-              title={qs.open ? "Hide questions" : "Select lines in the diff to ask about them"}
+              title={qs.open ? "Hide questions" : "Select lines in the diff, or text in the explanation, to ask about them"}
               onclick={() => (qs.open = !qs.open)}
             >
               <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
@@ -190,7 +305,9 @@
           </div>
           <h1>{group.title}</h1>
           <!-- Escaped by renderMarkdown. -->
-          <div class="prose" use:diagrams={{ html, theme: resolvedTheme() }}>{@html html}</div>
+          <!-- Selecting text here offers to ask about it. -->
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div class="prose" bind:this={prose} use:diagrams={{ html, theme: resolvedTheme() }} onpointerdown={onprosepointerdown}>{@html html}</div>
         </header>
 
         {#each sections as s, i (s.file.id + ":" + group.id)}
@@ -253,7 +370,7 @@
                   expanderNote={otherSteps}
                   onopenline={f.newPath ? (no) => onopen(f, no) : undefined}
                   onselectlines={(lines, at) => onselectlines(i, lines, at)}
-                  marked={activeThread?.file.id === f.id ? activeKeys : undefined}
+                  marked={activeLines?.file.id === f.id ? activeKeys : undefined}
                 />
               </div>
               {#if !s.whole}
@@ -299,14 +416,14 @@
             class="ask"
             style:left="{pending.x}px"
             style:top="{pending.y + 12}px"
-            title="Ask {agentName ?? 'the agent'} about these lines"
+            title="Ask {agentName ?? 'the agent'} about {pending.kind === 'lines' ? 'these lines' : 'this text'}"
             onpointerdown={(e) => e.preventDefault()}
             onclick={ask}
           >
             <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
               <path d="M8 1.5c.3 2.9 1.6 4.2 4.5 4.5-2.9.3-4.2 1.6-4.5 4.5-.3-2.9-1.6-4.2-4.5-4.5C6.4 5.7 7.7 4.4 8 1.5Z" />
             </svg>
-            Ask about {pending.lines.length === 1 ? "line" : "lines"}
+            {#if pending.kind === "text"}Ask about selection{:else}Ask about {pending.lines.length === 1 ? "line" : "lines"}{/if}
           </button>
         {/if}
       {/if}
