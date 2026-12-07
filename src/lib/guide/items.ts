@@ -92,7 +92,7 @@ export function wholeFileSummary(f: FileDiff): string {
 }
 
 /** Generated files whose contents would only waste the agent's context. */
-const GENERATED = /(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|Cargo\.lock|Gemfile\.lock|poetry\.lock|uv\.lock|composer\.lock|go\.sum|Podfile\.lock|flake\.lock)$|\.min\.(js|css)$|\.map$|\.snap$/;
+export const GENERATED = /(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|Cargo\.lock|Gemfile\.lock|poetry\.lock|uv\.lock|composer\.lock|go\.sum|Podfile\.lock|flake\.lock)$|\.min\.(js|css)$|\.map$|\.snap$/;
 
 /** The item as text for a prompt, with long hunks shortened to `maxLines`. */
 export function renderItem(id: string, it: ChangeItem, maxLines: number): string {

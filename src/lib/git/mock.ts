@@ -71,7 +71,7 @@ async function mockGuideAnswer(prompt: string) {
   const overview =
     "A mock guide made in the browser, without an agent. It groups the changes by top-level folder, so each step " +
     "shows how the UI handles a group with one or several files. The explanations use `inline code`, **bold** text " +
-    "and lists, like an agent's would, and this overview is long enough to be cut to a few lines in the sidebar.";
+    "and lists, like an agent's would, and this overview is long enough to wrap over a few lines.";
   return { title: "Mock review guide", overview, groups };
 }
 
@@ -80,7 +80,13 @@ async function mockQuestionAnswer(prompt: string) {
   await new Promise((r) => setTimeout(r, 1500));
   const question = /# Question\n\n([\s\S]*?)\n\n# How to answer/.exec(prompt)?.[1] ?? "";
   const lines = /# The selected lines[\s\S]*?```diff\n([\s\S]*?)\n```/.exec(prompt)?.[1].split("\n").length ?? 0;
-  const about = prompt.includes("# The selected passage") ? "the selected passage" : `${lines} selected ${lines === 1 ? "line" : "lines"}`;
+  // From the first line: the diff below it can contain any text.
+  const intro = prompt.slice(0, prompt.indexOf("\n"));
+  const about = intro.includes("a passage")
+    ? "the selected passage"
+    : intro.includes("as a whole")
+      ? "the whole change"
+      : `${lines} selected ${lines === 1 ? "line" : "lines"}`;
   return {
     answer:
       `A mock answer about ${about}, made in the browser without an agent.\n\n` +

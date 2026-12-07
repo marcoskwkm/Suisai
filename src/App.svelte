@@ -73,14 +73,15 @@
 
   // ---- review guide ----
   gs.init();
-  let step = $state(0);
+  /** The step shown in the guide, or -1 for its overview. */
+  let step = $state(-1);
   const guide = $derived(gs.guide);
   const guideShown = $derived(mode === "guide" && guide !== null && guide.groups.length > 0);
   const shownFiles = $derived(new Map(files.map((f) => [f.id, f])));
   // Steps can disappear when the guide updates.
   $effect(() => {
     const n = guide?.groups.length ?? 0;
-    if (step >= n) step = Math.max(0, n - 1);
+    if (step >= n) step = n - 1;
   });
 
   // `--guide` without a connected agent: ask for one; generating starts once it is connected.
@@ -90,7 +91,7 @@
 
   function selectStep(i: number) {
     const n = guide?.groups.length ?? 0;
-    if (n) step = Math.min(n - 1, Math.max(0, i));
+    if (n) step = Math.min(n - 1, Math.max(-1, i));
   }
 
   /** Opens a file in the editor, if it is on disk. */
@@ -371,7 +372,8 @@
       <div class="file-info">
         {#if guideShown && guide}
           <span class="guide-label">Review guide</span>
-          <span class="path guide-step" title={guide.groups[step]?.title}>{guide.groups[step]?.title}</span>
+          {@const title = step < 0 ? "Overview" : guide.groups[step]?.title}
+          <span class="path guide-step" {title}>{title}</span>
         {:else if selected}
           <span class="badge {selected.status}">{STATUS_LABEL[selected.status]}</span>
           {#snippet pathText(f: FileDiff)}
@@ -399,7 +401,7 @@
       </div>
       <div class="controls">
         {#if guideShown && guide}
-          <span class="position">Step {step + 1} / {guide.groups.length}</span>
+          <span class="position">{step < 0 ? "Overview" : `Step ${step + 1} / ${guide.groups.length}`}</span>
         {:else if ordered.length > 0}
           <span class="position">{selectedIndex + 1} / {ordered.length}</span>
         {/if}

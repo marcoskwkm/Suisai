@@ -26,7 +26,7 @@ const guide: Guide = {
     { id: "g-a", title: "Setup", explanation: "Sets things up.", keys: ["k1"] },
     { id: "g-b", title: "Bump b", explanation: "Bumps `b`.", keys: ["k2"] },
   ],
-  labels: {},
+  labels: { k1: "src/setup.ts (new file, empty)", k2: "src/a.ts @@ -10,3 +10,3 @@ function f() { (+1 -1)" },
   createdAt: 1,
   updatedAt: 1,
 };
@@ -96,6 +96,42 @@ describe("questions about a passage of the explanation", () => {
     const p = questionPrompt(guide, guide.groups[1], { ...passage([{ question: "?", answer: null }]), about: { kind: "text", text: "x", at: 0, files } });
     expect(p).toContain("`f4.ts`:\n\n```diff");
     expect(p).toContain("Not shown, to keep this short: `f5.ts`, `f6.ts`.");
+  });
+});
+
+describe("questions in the overview", () => {
+  const lock = { ...file, id: "lock", path: "pnpm-lock.yaml" };
+  const overview = (about: Thread["about"]): Thread => ({ ...thread([{ question: "Why?", answer: null }]), groupId: null, about });
+
+  it("about the whole change show every step and the whole diff", () => {
+    const p = questionPrompt(guide, null, overview({ kind: "diff", files: [file, lock] }));
+    expect(p).toContain("have a question about the change as a whole.");
+    expect(p).toContain("# The guide's steps\n\n## Step 1: Setup\n\nSets things up.\n\nIts changes:\n- src/setup.ts (new file, empty)");
+    expect(p).toContain("## Step 2: Bump b\n\nBumps `b`.\n\nIts changes:\n- src/a.ts @@");
+    expect(p).toContain("# The diff\n\n`src/a.ts`:\n\n```diff\n@@ -10,3 +10,3 @@");
+    expect(p).toContain("`pnpm-lock.yaml`: modified, generated file: contents omitted.");
+    expect(p).toContain("Answer the question about the change as a whole.");
+    expect(p).not.toContain("# Step 2 of 2");
+    expect(p).not.toContain("# The selected");
+  });
+
+  it("about a passage quote it from the overview", () => {
+    const p = questionPrompt(guide, null, overview({ kind: "text", text: "Makes b bigger.", at: 0, files: [file] }));
+    expect(p).toContain("a passage of the guide's overview");
+    expect(p).toContain("# The selected passage\n\nFrom the guide's overview above:\n\n> Makes b bigger.");
+    expect(p).toContain("# The diff\n\n`src/a.ts`:");
+  });
+
+  it("list at most a few changes per step", () => {
+    const keys = Array.from({ length: 25 }, (_, i) => `x${i}`);
+    const many: Guide = {
+      ...guide,
+      groups: [{ ...guide.groups[0], keys }],
+      labels: Object.fromEntries(keys.map((k) => [k, `change ${k}`])),
+    };
+    const p = questionPrompt(many, null, overview({ kind: "diff", files: [file] }));
+    expect(p).toContain("- change x19\n- … 5 more");
+    expect(p).not.toContain("change x20");
   });
 });
 

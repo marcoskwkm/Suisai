@@ -1,12 +1,10 @@
 <script lang="ts">
   import { groupFiles } from "../guide/guide";
   import type { FileStatus } from "../types";
-  import { diagrams } from "../guide/diagrams";
-  import { renderMarkdown } from "../guide/markdown";
-  import { resolvedTheme } from "../theme.svelte";
   import { AGENT_NAMES, guideStore as gs } from "../guide/store.svelte";
 
   interface Props {
+    /** The selected step, or -1 for the overview. */
     selected: number;
     onselect: (index: number) => void;
     onsettings: () => void;
@@ -61,24 +59,6 @@
     if (s < 86400) return `${Math.round(s / 3600)} h ago`;
     return new Date(t).toLocaleDateString();
   }
-
-  // Long overviews are cut to a few lines, with a toggle to read the rest.
-  let overviewEl: HTMLDivElement | undefined = $state();
-  let overviewOpen = $state(false);
-  let overviewLong = $state(false);
-  $effect(() => {
-    const el = overviewEl;
-    void guide?.overview;
-    if (!el) return;
-    const measure = () => {
-      // Measured while collapsed: does the text go past the cut?
-      if (!overviewOpen) overviewLong = el.scrollHeight > el.clientHeight + 1;
-    };
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  });
 
   /** Writes the guide again, or asks to connect an agent first. */
   function regenerate() {
@@ -145,26 +125,20 @@
           Regenerate
         </button>
       </div>
-      <!-- Escaped by renderMarkdown. -->
-      {#if guide.overview}
-        {@const overviewHtml = renderMarkdown(guide.overview)}
-        <div
-          class="overview"
-          class:expanded={overviewOpen}
-          bind:this={overviewEl}
-          use:diagrams={{ html: overviewHtml, theme: resolvedTheme() }}
-        >
-          {@html overviewHtml}
-        </div>
-        {#if overviewLong}
-          <button class="link more-toggle" onclick={() => (overviewOpen = !overviewOpen)}>
-            {overviewOpen ? "Show less" : "Show more"}
-          </button>
-        {/if}
-      {/if}
     </div>
 
     <div class="list" bind:this={list}>
+      <button class="step" class:selected={selected < 0} onclick={() => onselect(-1)}>
+        <span class="num">
+          <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M3 4h10M3 8h10M3 12h6" />
+          </svg>
+        </span>
+        <span class="body">
+          <span class="name">Overview</span>
+          <span class="meta">{guide.groups.length} {guide.groups.length === 1 ? "step" : "steps"}</span>
+        </span>
+      </button>
       {#each guide.groups as g, i (g.id)}
         {@const files = groupFiles(g, gs.byKey)}
         {@const additions = files.reduce((n, f) => n + f.additions, 0)}
@@ -349,14 +323,13 @@
   }
 
   .summary {
-    padding: 4px 12px 12px;
+    padding: 4px 12px 10px;
     border-bottom: 1px solid var(--border-muted);
   }
   .summary-head {
     display: flex;
     align-items: flex-start;
     gap: 8px;
-    margin-bottom: 4px;
   }
   .summary .title {
     flex: 1;
@@ -391,46 +364,6 @@
     padding: 6px 8px;
     border-radius: 6px;
     background: var(--bg-inset);
-  }
-  .overview {
-    font-size: 13px;
-    line-height: 1.55;
-    color: color-mix(in srgb, var(--fg) 85%, var(--bg-subtle));
-    /* About six lines; "Show more" reveals the rest. */
-    max-height: calc(13px * 1.55 * 6);
-    overflow: hidden;
-    user-select: text;
-    -webkit-user-select: text;
-  }
-  .overview.expanded {
-    max-height: none;
-  }
-  .overview :global(p) {
-    margin: 0 0 6px;
-  }
-  .overview :global(p:last-child),
-  .overview :global(ul:last-child),
-  .overview :global(ol:last-child) {
-    margin-bottom: 0;
-  }
-  .overview :global(ul),
-  .overview :global(ol) {
-    margin: 0 0 6px;
-    padding-left: 18px;
-  }
-  .overview :global(.diagram svg) {
-    max-width: 100%;
-    height: auto;
-  }
-  .overview :global(code) {
-    font-family: var(--font-mono);
-    font-size: 12px;
-    padding: 0 4px;
-    border-radius: 4px;
-    background: var(--bg-inset);
-  }
-  .more-toggle {
-    margin-top: 4px;
   }
 
   .list {

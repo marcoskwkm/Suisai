@@ -1,4 +1,4 @@
-// Questions asked about the guide's lines and explanations, for this session
+// Questions asked about the guide's lines, explanations and the whole change, for this session
 // only. Each thread runs as its own agent job, so questions do not stop each
 // other or the guide's updates.
 
@@ -18,16 +18,16 @@ class QuestionStore {
   /** Text typed but not sent yet, by thread id (kept when the step changes). */
   drafts = new Map<string, string>();
 
-  /** The current guide's threads in a step, oldest first. */
-  forStep(groupId: string): Thread[] {
+  /** The current guide's threads in a step (null: the overview), oldest first. */
+  forStep(groupId: string | null): Thread[] {
     const created = gs.guide?.createdAt;
     return this.threads.filter((t) => t.guide === created && t.groupId === groupId);
   }
 
-  /** Starts a thread about lines or a passage of a step and opens the panel on it. */
-  start(groupId: string, about: Subject): string | null {
+  /** Starts a thread in a step (null: the overview) and opens the panel on it. */
+  start(groupId: string | null, about: Subject): string | null {
     const guide = gs.guide;
-    if (!guide || (about.kind === "lines" ? about.lines.length === 0 : !about.text.trim())) return null;
+    if (!guide || (about.kind === "lines" && about.lines.length === 0) || (about.kind === "text" && !about.text.trim())) return null;
     const id = newId();
     const thread: Thread = { id, guide: guide.createdAt, groupId, about, exchanges: [], startedAt: null, error: null };
     // Threads never asked are dropped, unless something was typed in them.
@@ -72,9 +72,9 @@ class QuestionStore {
   async #run(id: string) {
     const t = this.#get(id);
     const guide = gs.guide;
-    const group = guide?.groups.find((g) => g.id === t?.groupId);
+    const group = t?.groupId === null ? null : guide?.groups.find((g) => g.id === t?.groupId);
     const agent = gs.connected;
-    if (!t || !guide || !group) return;
+    if (!t || !guide || group === undefined) return;
     if (!agent) {
       this.#update(id, { error: "Connect an AI agent in the agent settings to ask questions." });
       return;

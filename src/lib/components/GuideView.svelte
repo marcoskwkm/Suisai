@@ -15,6 +15,7 @@
 
   interface Props {
     guide: Guide;
+    /** The step shown, or -1 for the overview. */
     index: number;
     byKey: Map<string, ChangeItem>;
     /** Files as shown (whitespace changes may be hidden), by id. */
@@ -38,12 +39,20 @@
   let prose: HTMLDivElement | undefined = $state();
   let fileViews: (FileView | undefined)[] = $state([]);
 
-  const group = $derived(guide.groups[index]);
+  const overview = $derived(index < 0);
+  const group = $derived(overview ? undefined : guide.groups[index]);
   const sections = $derived(group ? groupSections(guide, index, byKey, shownFiles) : []);
   const stats = $derived(group ? groupStats(group, byKey) : null);
-  const html = $derived(group ? renderMarkdown(group.explanation) : "");
-  const prev = $derived(guide.groups[index - 1]);
+  const html = $derived(renderMarkdown(group ? group.explanation : overview ? guide.overview : ""));
+  const prev = $derived(index > 0 ? { index: index - 1, title: guide.groups[index - 1].title } : index === 0 ? { index: -1, title: "Overview" } : null);
   const next = $derived(guide.groups[index + 1]);
+
+  /** Every file in the diff (whitespace changes included), for questions about the whole change. */
+  const allFiles = $derived([...new Map([...byKey.values()].map((it) => [it.file.id, it.file])).values()]);
+  const totals = $derived({
+    additions: [...byKey.values()].reduce((n, it) => n + it.additions, 0),
+    deletions: [...byKey.values()].reduce((n, it) => n + it.deletions, 0),
+  });
 
   // Start each step at the top.
   $effect(() => {
@@ -52,10 +61,10 @@
     pending = null;
   });
 
-  // ---- questions about lines and the explanation ----
+  // ---- questions about lines, the explanation and the whole change ----
 
   const agentName = $derived(gs.connected ? AGENT_NAMES[gs.connected] : null);
-  const threads = $derived(group ? qs.forStep(group.id) : []);
+  const threads = $derived(group ? qs.forStep(group.id) : overview ? qs.forStep(null) : []);
   /** The lines or passage of the thread in focus are highlighted while the panel is open. */
   const activeThread = $derived(qs.open ? (threads.find((t) => t.id === qs.active) ?? null) : null);
   const activeLines = $derived(activeThread?.about.kind === "lines" ? activeThread.about : null);
@@ -184,13 +193,15 @@
 
   function ask() {
     const p = pending;
-    if (!p || !group) return;
+    if (!p) return;
     if (p.kind === "lines") {
       const s = sections[p.section];
-      if (!s) return;
+      if (!s || !group) return;
       qs.start(group.id, { kind: "lines", file: s.file, lines: p.lines });
-    } else {
+    } else if (group) {
       qs.start(group.id, { kind: "text", text: p.text, at: p.at, files: sections.map((s) => s.file) });
+    } else if (overview) {
+      qs.start(null, { kind: "text", text: p.text, at: p.at, files: allFiles });
     }
     window.getSelection()?.removeAllRanges();
     pending = null;
@@ -203,7 +214,7 @@
   async function reveal(t: Thread) {
     qs.active = t.id;
     const about = t.about;
-    if (!outer) return;
+    if (!outer || about.kind === "diff") return;
     const base = outer.getBoundingClientRect().top - outer.scrollTop;
     if (about.kind === "text") {
       const range = prose && findPassage(prose, about.text, about.at);
@@ -278,10 +289,73 @@
   }
 </script>
 
+{#snippet questionsToggle()}
+  <button
+    class="questions-toggle"
+    class:on={qs.open}
+    title={qs.open
+      ? "Hide questions"
+      : overview
+        ? "Ask about the whole change, or select text in the overview to ask about it"
+        : "Select lines in the diff, or text in the explanation, to ask about them"}
+    onclick={() => (qs.open = !qs.open)}
+  >
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
+      <path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z" />
+    </svg>
+    Questions{#if threads.length}<span class="count">{threads.length}</span>{/if}
+  </button>
+{/snippet}
+
+{#snippet explanation()}
+  <!-- Escaped by renderMarkdown. -->
+  <!-- Selecting text here offers to ask about it. -->
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="prose" bind:this={prose} use:diagrams={{ html, theme: resolvedTheme() }} onpointerdown={onprosepointerdown}>{@html html}</div>
+{/snippet}
+
 <div class="guide-layout">
   <div class="guide-view" bind:this={outer}>
     <div class="inner" bind:this={inner}>
-      {#if group && stats}
+      {#if overview}
+        <header class="step">
+          <div class="eyebrow">
+            <span class="num">
+              <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                <path d="M3 4h10M3 8h10M3 12h6" />
+              </svg>
+            </span>
+            <span>Overview</span>
+            <span class="dot">·</span>
+            <span>{guide.groups.length} {guide.groups.length === 1 ? "step" : "steps"}</span>
+            <span class="dot">·</span>
+            <span>{allFiles.length} {allFiles.length === 1 ? "file" : "files"}</span>
+            {#if totals.additions}<span class="add">+{totals.additions}</span>{/if}
+            {#if totals.deletions}<span class="del">−{totals.deletions}</span>{/if}
+            <span class="spacer"></span>
+            {@render questionsToggle()}
+          </div>
+          <h1>{guide.title || "Review guide"}</h1>
+          {@render explanation()}
+        </header>
+
+        <ol class="toc">
+          {#each guide.groups as g, i (g.id)}
+            {@const st = groupStats(g, byKey)}
+            <li>
+              <button class="toc-step" onclick={() => onselect(i)}>
+                <span class="num">{i + 1}</span>
+                <span class="title">{g.title}</span>
+                <span class="meta">
+                  {st.files} {st.files === 1 ? "file" : "files"}
+                  {#if st.additions}<span class="add">+{st.additions}</span>{/if}
+                  {#if st.deletions}<span class="del">−{st.deletions}</span>{/if}
+                </span>
+              </button>
+            </li>
+          {/each}
+        </ol>
+      {:else if group && stats}
         <header class="step">
           <div class="eyebrow">
             <span class="num">{index + 1}</span>
@@ -291,23 +365,10 @@
             {#if stats.additions}<span class="add">+{stats.additions}</span>{/if}
             {#if stats.deletions}<span class="del">−{stats.deletions}</span>{/if}
             <span class="spacer"></span>
-            <button
-              class="questions-toggle"
-              class:on={qs.open}
-              title={qs.open ? "Hide questions" : "Select lines in the diff, or text in the explanation, to ask about them"}
-              onclick={() => (qs.open = !qs.open)}
-            >
-              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
-                <path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z" />
-              </svg>
-              Questions{#if threads.length}<span class="count">{threads.length}</span>{/if}
-            </button>
+            {@render questionsToggle()}
           </div>
           <h1>{group.title}</h1>
-          <!-- Escaped by renderMarkdown. -->
-          <!-- Selecting text here offers to ask about it. -->
-          <!-- svelte-ignore a11y_no_static_element_interactions -->
-          <div class="prose" bind:this={prose} use:diagrams={{ html, theme: resolvedTheme() }} onpointerdown={onprosepointerdown}>{@html html}</div>
+          {@render explanation()}
         </header>
 
         {#each sections as s, i (s.file.id + ":" + group.id)}
@@ -390,10 +451,12 @@
         {:else}
           <div class="empty">Only whitespace changed in this step. Turn off “Hide whitespace” to see it.</div>
         {/each}
+      {/if}
 
+      {#if overview || group}
         <nav class="pager">
           {#if prev}
-            <button class="page prev" onclick={() => onselect(index - 1)}>
+            <button class="page prev" onclick={() => onselect(prev.index)}>
               <span class="dir">← Previous</span>
               <span class="title">{prev.title}</span>
             </button>
@@ -429,8 +492,15 @@
       {/if}
     </div>
   </div>
-  {#if qs.open && group}
-    <QuestionsPanel {threads} step={index} {agentName} onreveal={reveal} onclose={() => (qs.open = false)} />
+  {#if qs.open && (group || overview)}
+    <QuestionsPanel
+      {threads}
+      step={overview ? null : index}
+      {agentName}
+      onreveal={reveal}
+      onnew={overview ? () => qs.start(null, { kind: "diff", files: allFiles }) : undefined}
+      onclose={() => (qs.open = false)}
+    />
   {/if}
 </div>
 
@@ -884,6 +954,64 @@
     text-overflow: ellipsis;
     max-width: 100%;
   }
+  .toc {
+    max-width: 760px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--bg);
+    overflow: hidden;
+  }
+  .toc li + li {
+    border-top: 1px solid var(--border-muted);
+  }
+  .toc-step {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 9px 12px;
+    border: none;
+    background: none;
+    text-align: left;
+    cursor: pointer;
+  }
+  .toc-step:hover {
+    background: var(--bg-hover);
+  }
+  .toc-step .num {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--fg-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .toc-step .title {
+    flex: 1;
+    min-width: 0;
+    font-size: 13.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .toc-step .meta {
+    flex: none;
+    display: flex;
+    gap: 5px;
+    font-size: 12px;
+    color: var(--fg-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
   .done {
     margin-left: auto;
     align-self: center;

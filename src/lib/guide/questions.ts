@@ -1,11 +1,11 @@
-// Questions about a step of a guide: the reader selects lines of its diff or
-// a passage of its explanation, asks the agent about them, and can follow up.
-// Each question is a one-off run of the agent, so the prompt carries the
-// conversation so far.
+// Questions about a guide: the reader selects lines of a step's diff or a
+// passage of its explanation (or of the overview), or asks about the change
+// as a whole, and can follow up. Each question is a one-off run of the agent,
+// so the prompt carries the conversation so far.
 
 import type { DiffLine, FileDiff } from "../types";
 import type { Guide, GuideGroup } from "./guide";
-import { SIGN } from "./items";
+import { GENERATED, SIGN } from "./items";
 
 export interface Exchange {
   question: string;
@@ -23,20 +23,25 @@ export type Subject =
     }
   | {
       kind: "text";
-      /** The selected passage of the step's explanation, as shown. */
+      /** The selected passage of the step's explanation (or the overview), as shown. */
       text: string;
       /** Where it starts in the explanation's text, not counting whitespace: tells it apart from the same words elsewhere. */
       at: number;
-      /** The step's changes (its part of each file), for the agent. */
+      /** The step's changes (its part of each file), or the whole diff in the overview, for the agent. */
+      files: FileDiff[];
+    }
+  | {
+      /** The change as a whole, asked in the overview. */
+      kind: "diff";
       files: FileDiff[];
     };
 
 /** Questions about one selection. */
 export interface Thread {
   id: string;
-  /** The guide (by createdAt) and step (by group id) it was asked in. */
+  /** The guide (by createdAt) and step (by group id, null for the overview) it was asked in. */
   guide: number;
-  groupId: string;
+  groupId: string | null;
   about: Subject;
   /** Empty while the first question is being written. */
   exchanges: Exchange[];
@@ -88,12 +93,13 @@ function renderHunks(file: FileDiff): string {
     .join("\n");
 }
 
-/** A step's changes in the prompt stop after about this many lines; the agent can read the rest. */
+/** A step's changes in the prompt stop after about this many lines, and the whole diff after this many; the agent can read the rest. */
 const MAX_STEP_LINES = 1500;
+const MAX_DIFF_LINES = 3000;
 
-function renderStep(files: FileDiff[]): string {
+function renderFiles(files: FileDiff[], maxLines: number): string {
   const parts: string[] = [];
-  let budget = MAX_STEP_LINES;
+  let budget = maxLines;
   for (const [i, f] of files.entries()) {
     if (budget <= 0) {
       parts.push(`Not shown, to keep this short: ${files.slice(i).map((f) => `\`${f.path}\``).join(", ")}.`);
@@ -101,6 +107,10 @@ function renderStep(files: FileDiff[]): string {
     }
     if (f.hunks.length === 0) {
       parts.push(`\`${f.path}\`: ${f.status}, with no changed lines to show.`);
+      continue;
+    }
+    if (GENERATED.test(f.path)) {
+      parts.push(`\`${f.path}\`: ${f.status}, generated file: contents omitted.`);
       continue;
     }
     const diff = renderHunks(f);
@@ -117,23 +127,45 @@ export const ANSWER_SCHEMA = {
   properties: { answer: { type: "string" } },
 } as const;
 
-/** The prompt for the thread's last question. */
-export function questionPrompt(guide: Guide, group: GuideGroup, thread: Thread): string {
-  const step = guide.groups.indexOf(group) + 1;
+/** Changes listed per step in the overview's prompt; the diff shows them all. */
+const MAX_STEP_CHANGES = 20;
+
+/** A step as the overview's prompt lists it: its explanation and changes. */
+function stepSummary(guide: Guide, group: GuideGroup, i: number): string {
+  const labels = group.keys.flatMap((k) => (guide.labels[k] ? [`- ${guide.labels[k]}`] : []));
+  const more = labels.length - MAX_STEP_CHANGES;
+  if (more > 0) labels.splice(MAX_STEP_CHANGES, more, `- … ${more} more`);
+  return `## Step ${i + 1}: ${group.title}
+
+${group.explanation}
+
+Its changes:
+${labels.join("\n")}`;
+}
+
+const quote = (text: string) =>
+  text
+    .split("\n")
+    .map((l) => (l.trim() ? `> ${l}` : ">"))
+    .join("\n");
+
+/** The prompt for the thread's last question; `group` is null in the overview. */
+export function questionPrompt(guide: Guide, group: GuideGroup | null, thread: Thread): string {
   const about = thread.about;
   const earlier = thread.exchanges.slice(0, -1);
   const question = thread.exchanges.at(-1)!.question;
-  const conversation = earlier.length
-    ? `# Conversation so far
 
-${earlier.map((e) => `Question: ${e.question}\n\nAnswer: ${e.answer ?? "(none)"}`).join("\n\n---\n\n")}
+  const context = group
+    ? `# Step ${guide.groups.indexOf(group) + 1} of ${guide.groups.length}: ${group.title}
 
-`
-    : "";
+${group.explanation}`
+    : `# The guide's steps
+
+${guide.groups.map((g, i) => stepSummary(guide, g, i)).join("\n\n")}`;
 
   let subject: string;
   let changes: string;
-  let selection: string;
+  let selection: string | null = null;
   let task: string;
   if (about.kind === "lines") {
     const path = about.file.path;
@@ -154,43 +186,52 @@ ${selected}
 \`\`\``;
     task = "Answer the question about the selected lines.";
   } else {
-    subject = "a passage of a step's explanation, which an AI agent wrote";
-    changes = `# This step's changes
+    changes = group
+      ? `# This step's changes
 
-${renderStep(about.files)}`;
-    selection = `# The selected passage
+${renderFiles(about.files, MAX_STEP_LINES)}`
+      : `# The diff
 
-From the step's explanation above:
+${renderFiles(about.files, MAX_DIFF_LINES)}`;
+    if (about.kind === "text") {
+      subject = group ? "a passage of a step's explanation, which an AI agent wrote" : "a passage of the guide's overview, which an AI agent wrote";
+      selection = `# The selected passage
 
-${about.text
-  .split("\n")
-  .map((l) => (l.trim() ? `> ${l}` : ">"))
-  .join("\n")}`;
-    task = "Answer the question about the selected passage. If the passage is wrong or misleading about the code, say so.";
+From the ${group ? "step's explanation" : "guide's overview"} above:
+
+${quote(about.text)}`;
+      task = "Answer the question about the selected passage. If the passage is wrong or misleading about the code, say so.";
+    } else {
+      subject = "the change as a whole";
+      task = "Answer the question about the change as a whole. When it concerns particular steps, name them (e.g. \"step 2\"), so the reader can find the code.";
+    }
   }
 
-  return `You are helping a developer review a code change. They are reading a review guide for the diff, which groups its changes into steps, and have a question about ${subject}.
+  const conversation = earlier.length
+    ? `# Conversation so far
 
-# The guide
+${earlier.map((e) => `Question: ${e.question}\n\nAnswer: ${e.answer ?? "(none)"}`).join("\n\n---\n\n")}`
+    : null;
+
+  return [
+    `You are helping a developer review a code change. They are reading a review guide for the diff, which groups its changes into steps, and have a question about ${subject}.`,
+    `# The guide
 
 Title: ${guide.title}
-Overview: ${guide.overview}
+Overview: ${guide.overview}`,
+    context,
+    changes,
+    selection,
+    conversation,
+    `# Question
 
-# Step ${step} of ${guide.groups.length}: ${group.title}
+${question}`,
+    `# How to answer
 
-${group.explanation}
-
-${changes}
-
-${selection}
-
-${conversation}# Question
-
-${question}
-
-# How to answer
-
-${task} The repository is in the current directory: read files when the diff alone does not answer the question, but keep it brief and do not modify anything. Write the answer in Markdown: be direct and concise, refer to identifiers and files in \`backticks\`, and add a Mermaid diagram (a fenced code block with the language \`mermaid\`) only when it shows something prose cannot. Answer only with JSON matching the schema.`;
+${task} The repository is in the current directory: read files when the diff alone does not answer the question, but keep it brief and do not modify anything. Write the answer in Markdown: be direct and concise, refer to identifiers and files in \`backticks\`, and add a Mermaid diagram (a fenced code block with the language \`mermaid\`) only when it shows something prose cannot. Answer only with JSON matching the schema.`,
+  ]
+    .filter((part) => part !== null)
+    .join("\n\n");
 }
 
 /** The answer's text, from the agent's JSON. */

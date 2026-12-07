@@ -10,14 +10,17 @@
   interface Props {
     /** The step's threads, oldest first. */
     threads: Thread[];
-    step: number;
+    /** Null in the overview. */
+    step: number | null;
     agentName: string | null;
     /** Scrolls the step to a thread's lines or passage. */
     onreveal: (thread: Thread) => void;
+    /** Starts a question about the whole change (in the overview). */
+    onnew?: () => void;
     onclose: () => void;
   }
 
-  let { threads, step, agentName, onreveal, onclose }: Props = $props();
+  let { threads, step, agentName, onreveal, onnew, onclose }: Props = $props();
 
   let list: HTMLDivElement | undefined = $state();
 
@@ -105,8 +108,16 @@
   <div class="resizer" role="separator" aria-orientation="vertical" onpointerdown={startResize}></div>
   <header class="head">
     <span class="title">Questions</span>
-    <span class="muted">Step {step + 1}</span>
+    <span class="muted">{step === null ? "Overview" : `Step ${step + 1}`}</span>
     <span class="spacer"></span>
+    {#if onnew}
+      <button class="new" title="Ask about the whole change" onclick={onnew}>
+        <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <path d="M8 3v10M3 8h10" />
+        </svg>
+        New question
+      </button>
+    {/if}
     <button class="icon" title="Close" aria-label="Close questions" onclick={onclose}>
       <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
         <path d="M4 4l8 8M12 4l-8 8" />
@@ -127,10 +138,12 @@
               <span class="file">{fileName(about.file.path)}</span>
               <span class="lines">{linesLabel(about.lines)}</span>
             </button>
-          {:else}
-            <button class="ref" title="Show this passage in the explanation" onclick={() => onreveal(t)}>
-              <span class="lines">Step explanation</span>
+          {:else if about.kind === "text"}
+            <button class="ref" title="Show this passage in the {step === null ? 'overview' : 'explanation'}" onclick={() => onreveal(t)}>
+              <span class="lines">{step === null ? "Overview" : "Step explanation"}</span>
             </button>
+          {:else}
+            <span class="ref whole">Whole change</span>
           {/if}
           <span class="spacer"></span>
           <button class="icon" title="Delete this question" aria-label="Delete this question" onclick={(e) => (e.stopPropagation(), qs.remove(t.id))}>
@@ -143,7 +156,7 @@
           {@const shown = about.lines.slice(0, QUOTE_LINES)}
           {@const more = about.lines.length - shown.length}
           <pre class="quote">{#each shown as l}<span class="ql {l.type}"><span class="sign">{SIGN[l.type]}</span>{l.text}</span>{/each}{#if more}<span class="ql more">… {more} more {more === 1 ? "line" : "lines"}</span>{/if}</pre>
-        {:else}
+        {:else if about.kind === "text"}
           <blockquote class="passage">{about.text}</blockquote>
         {/if}
 
@@ -178,7 +191,13 @@
           <div class="composer">
             <textarea
               rows="2"
-              placeholder={t.exchanges.length ? "Ask a follow-up…" : about.kind === "lines" ? "Ask about these lines…" : "Ask about this passage…"}
+              placeholder={t.exchanges.length
+                ? "Ask a follow-up…"
+                : about.kind === "lines"
+                  ? "Ask about these lines…"
+                  : about.kind === "text"
+                    ? "Ask about this passage…"
+                    : "Ask about the change…"}
               value={qs.drafts.get(t.id) ?? ""}
               oninput={(e) => qs.drafts.set(t.id, e.currentTarget.value)}
               onkeydown={(e) => onkeydown(e, t)}
@@ -194,9 +213,16 @@
         {/if}
       </article>
     {:else}
-      <div class="empty">
-        Select lines in the diff or text in the explanation, then click <strong>Ask</strong> to ask {agentName ?? "the agent"} about them.
-      </div>
+      {#if onnew}
+        <div class="empty">
+          Ask {agentName ?? "the agent"} about the change as a whole, or select text in the overview to ask about it.
+          <button class="send start" onclick={onnew}>Ask a question</button>
+        </div>
+      {:else}
+        <div class="empty">
+          Select lines in the diff or text in the explanation, then click <strong>Ask</strong> to ask {agentName ?? "the agent"} about them.
+        </div>
+      {/if}
     {/each}
   </div>
 </aside>
@@ -266,6 +292,23 @@
     color: var(--fg);
     background: var(--bg-inset);
   }
+  .new {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg);
+    font-size: 12px;
+    color: var(--fg-muted);
+    cursor: pointer;
+  }
+  .new:hover {
+    color: var(--fg);
+    border-color: var(--accent);
+  }
   .list {
     flex: 1;
     min-height: 0;
@@ -278,6 +321,10 @@
     color: var(--fg-muted);
     text-align: center;
     line-height: 1.5;
+  }
+  .empty .start {
+    display: block;
+    margin: 12px auto 0;
   }
 
   .thread {
@@ -325,6 +372,11 @@
   }
   .ref:hover .lines {
     text-decoration: underline;
+  }
+  .ref.whole {
+    font-size: 12px;
+    color: var(--fg-muted);
+    cursor: default;
   }
   .quote {
     margin: 0;
