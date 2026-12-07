@@ -60,7 +60,8 @@ export const DEFAULT_INSTRUCTIONS = `How to group and order:
 
 How to write:
 - title: a short phrase (at most 8 words) naming what the group does, e.g. "Parse hunks into change items".
-- explanation: Markdown, 1 to 3 short paragraphs or a bullet list. Explain the purpose and intention of the changes, how they connect to the earlier groups, and anything a reviewer should check (edge cases, risks, behavior changes). Do not restate the code line by line. Refer to identifiers and files in \`backticks\`.
+- explanation: Markdown, 1 to 3 short paragraphs or a bullet list. Explain the purpose and intention of the changes, how they connect to the earlier groups, and what deserves a reviewer's attention (edge cases, risks, behavior changes). Do not restate the code line by line. Refer to identifiers and files in \`backticks\`.
+- What deserves attention: before raising a point, settle what you can yourself from the diff or the repository, and state what you found as a fact, e.g. "\`parseConfig()\` still returns \`defaults\`, which \`SettingsPage\` reads", not "Check that something still uses \`defaults\`". Phrase what is left as a choice for the reviewer to confirm, e.g. "Confirm that guests should no longer see the button". Call something a possible bug only when you found evidence that it is wrong, and say what the evidence is.
 - Diagrams and charts: the guide is shown in an app that draws Mermaid diagrams. Add one when it shows something prose cannot show as quickly: branching logic or a state machine, several components calling each other, a pipeline with more than a few stages, dependencies between modules or types, or numbers worth comparing. A diagram must add information or clarity, not repeat the text: do not draw a straight chain of two or three steps, a single call, a list of files or functions, or a chart of one or two numbers, and do not add one just because a group is large. When unsure, leave it out. Put it in that group's explanation as a fenced code block with the language \`mermaid\`, after a sentence that introduces it. Use \`flowchart\`, \`sequenceDiagram\`, \`classDiagram\`, \`stateDiagram-v2\` or \`erDiagram\` for structure and behavior, and \`pie\` or \`xychart-beta\` for charts. Explanations are shown in a column about 750 pixels wide, so prefer top-down layouts (\`flowchart TD\`) to long left-to-right chains, and keep labels short. Keep each one small (about 15 nodes at most), name things as the code does, and put flowchart labels with spaces or punctuation in double quotes, e.g. \`A["parsePatch()"] --> B["FileDiff[]"]\`. In sequence diagrams, write messages and notes without quotes (they would be shown). Never add one to simple steps (docs, renames, small fixes) or to the overview.
 - The guide's title: at most 8 words. Its overview: 1 to 3 sentences on what the whole change does.`;
 
@@ -68,7 +69,7 @@ How to write:
 function guidelines(custom: string | null | undefined): string {
   return `${custom?.trim() || DEFAULT_INSTRUCTIONS}
 
-The repository is in the current directory. You may read a few files for context when the diff alone is unclear, but keep it brief and do not modify anything. Answer only with JSON matching the schema.`;
+The repository is in the current directory. You may read a few files for context when the diff alone is unclear or to settle a point before raising it, but keep it brief and do not modify anything. Answer only with JSON matching the schema.`;
 }
 
 const str = { type: "string" } as const;
