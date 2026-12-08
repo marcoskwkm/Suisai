@@ -212,6 +212,36 @@ fn build_session(inv: cli::Invocation, temp_dir: &Path) -> (SessionInfo, Option<
     }
 }
 
+/// Started from a terminal, opens the window in a process of its own, so the
+/// shell is free again; returns whether it did. Comparing paths waits until
+/// the window is closed, because `git difftool` deletes its temporary files
+/// when the tool exits. Dev builds always wait: `tauri dev` stops when the
+/// process it started exits.
+fn detach(inv: &cli::Invocation) -> bool {
+    use std::io::IsTerminal;
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+
+    if cfg!(debug_assertions) || inv.wait || !matches!(inv.command, cli::Command::Repo { .. }) || !std::io::stdin().is_terminal() {
+        return false;
+    }
+    let Ok(exe) = std::env::current_exe() else { return false };
+    let mut cmd = std::process::Command::new(exe);
+    cmd.arg("--wait")
+        .args(std::env::args_os().skip(1))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // A session of its own: closing the terminal, or Ctrl-C in it, does not close the window.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    cmd.spawn().is_ok()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
@@ -232,6 +262,9 @@ pub fn run() {
             return;
         }
         _ => {}
+    }
+    if detach(&invocation) {
+        return;
     }
 
     let temp_dir = std::env::temp_dir().join(format!("suisai-{}", std::process::id()));

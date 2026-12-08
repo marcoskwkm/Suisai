@@ -32,6 +32,8 @@ ss -g HEAD~3                # open the AI review guide right away (-g is --guide
 
 If both arguments exist on disk, they are compared as paths. Use `ss -- a b` to pass them to `git diff` as pathspecs instead.
 
+Started from a terminal, `ss` opens the window in the background and returns right away, so the shell is free while you read the diff. Comparing two paths waits until the window is closed instead, as `git difftool` needs (see below). Pass `--wait` to always wait.
+
 ### As git's difftool
 
 ```sh
@@ -50,7 +52,7 @@ git difftool -d main...HEAD
 
 Without `-d`, git opens one window per file, one after another.
 
-The command waits until the window is closed (git needs this, because it deletes its temporary files when the tool exits). Press <kbd>q</kbd> to close.
+Here the command waits until the window is closed (git needs this, because it deletes its temporary files when the tool exits). Press <kbd>q</kbd> to close.
 
 ## Opening files in your editor
 
